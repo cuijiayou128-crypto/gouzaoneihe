@@ -1,0 +1,102 @@
+name: Build RMX2201 SukiSU Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex \
+            g++-multilib gcc-multilib git gnupg gperf \
+            libncurses5-dev libssl-dev libxml2-utils lz4 \
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
+            python3 python-is-python3 \
+            binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
+
+      - name: Clone kernel source
+        run: |
+          git clone --depth=1 -b rmx2201-radio-bringup \
+            https://github.com/realme-rmx2201/realme_v3_android10_kernel.git kernel
+
+      - name: Download Android 10 Clang toolchain
+        run: |
+          mkdir -p tc
+          curl -L "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android10-release/clang-r353983c.tar.gz" \
+            -o tc/clang.tar.gz
+          tar -xzf tc/clang.tar.gz -C tc
+          rm tc/clang.tar.gz
+
+      - name: Integrate SukiSU-Nova
+        working-directory: kernel
+        run: |
+          curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
+            | bash -s builtin-new 1
+
+          cat >> arch/arm64/configs/rmx2201_defconfig << 'EOF'
+          CONFIG_KSU=y
+          CONFIG_KSU_MANUAL_SU=y
+          CONFIG_KALLSYMS_ALL=y
+          CONFIG_OVERLAY_FS=y
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          CONFIG_EXT4_FS=y
+          EOF
+
+      - name: Build kernel
+        working-directory: kernel
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export PATH="$GITHUB_WORKSPACE/tc/bin:$PATH"
+          export CC=clang
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE=aarch64-linux-gnu-
+
+          make O=out rmx2201_defconfig
+          make O=out -j$(nproc) Image.gz-dtb
+
+          ls -lh out/arch/arm64/boot/
+
+      - name: Package AnyKernel3
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3/
+
+          cat > ak3/anykernel.sh << 'EOF'
+          properties() { '
+          kernel.string=SukiSU-Nova RMX2201
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanup=1
+          device.name1=RMX2201
+          device.name2=realme V3
+          ';
+          } # end properties
+
+          BLOCK=boot
+          IS_SLOT_DEVICE=auto
+          RAMDISK_COMPRESSION=auto
+          PATCH_VBMETA_FLAG=auto
+
+          . tools/ak3-core.sh
+
+          split_boot
+          flash_boot
+          EOF
+
+          cd ak3
+          zip -r9 ../rmx2201-sukisu-AnyKernel3.zip ./*
+
+      - name: Upload AnyKernel3
+        uses: actions/upload-artifact@v4
+        with:
+          name: rmx2201-sukisu-AnyKernel3
+          path: rmx2201-sukisu-AnyKernel3.zip
