@@ -45,7 +45,10 @@ jobs:
           CONFIG_HAVE_KPROBES=y
           CONFIG_KPROBE_EVENTS=y
           CONFIG_EXT4_FS=y
+          # CONFIG_DCC_TTY is not set
           EOF
+
+          sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
       - name: Build kernel
         working-directory: kernel
@@ -56,6 +59,7 @@ jobs:
           export CC=clang
           export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE=aarch64-linux-gnu-
+          export KCFLAGS="-fcommon"
 
           make O=out rmx2201_defconfig
           make O=out -j$(nproc) Image.gz-dtb
