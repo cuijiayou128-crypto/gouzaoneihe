@@ -12,10 +12,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential ccache curl flex \
-            g++-multilib gcc-multilib git gnupg gperf \
-            libncurses5-dev libssl-dev libxml2-utils lz4 \
-            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev \
-            python3 python-is-python3 \
+            git gnupg gperf libncurses5-dev libssl-dev \
+            libxml2-utils lz4 rsync schedtool squashfs-tools \
+            xsltproc zip zlib1g-dev python3 python-is-python3 \
             binutils-aarch64-linux-gnu gcc-aarch64-linux-gnu
 
       - name: Clone kernel source
@@ -75,7 +74,6 @@ jobs:
           do.modules=0
           do.systemless=0
           do.cleanup=1
-          do.cleanup=1
           device.name1=RMX2201
           device.name2=realme V3
           ';
@@ -93,7 +91,7 @@ jobs:
           EOF
 
           cd ak3
-          zip -r9 ../rmx2201-sukisu-AnyKernel3.zip ./*
+          zip -r9 ../rmx2201-sukisu-AnyKernel3.zip .
 
       - name: Upload AnyKernel3
         uses: actions/upload-artifact@v4
