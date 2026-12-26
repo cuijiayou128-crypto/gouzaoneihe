@@ -66,6 +66,9 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export KCFLAGS="-fcommon"
 
+          # 修复 dtc 的 yylloc 多重定义错误
+          sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
+
           make O=out rmx2201_defconfig
           make O=out -j$(nproc) Image.gz-dtb
 
