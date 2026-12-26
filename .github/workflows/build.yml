@@ -38,15 +38,7 @@ jobs:
           curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
             | bash -s builtin-new 1
 
-          # 修复 dtc 的 yylloc 多重定义
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
-
-          # 从 Makefile 移除 -Werror，避免新工具链的警告被当作错误
-          sed -i 's/-Werror[^ ]*//g' Makefile
-          sed -i 's/-Werror[^ ]*//g' arch/arm64/Makefile
-          find scripts -name 'Makefile*' -exec sed -i 's/-Werror[^ ]*//g' {} +
-
-          # 禁用导致编译冲突的 DCC TTY 驱动
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
       - name: Build kernel
@@ -59,14 +51,11 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
 
-          # 1. 清理旧缓存，避免损坏的 .cmd 文件干扰
           make O=out ARCH=arm64 clean
 
-          # 2. 确保 out 目录存在，并生成基础 .config
           mkdir -p out
           make O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip rmx2201_defconfig
 
-          # 3. 使用 scripts/config 安全地修改 .config（此时文件已存在）
           ./scripts/config --file out/.config -d WERROR
           ./scripts/config --file out/.config -e KSU
           ./scripts/config --file out/.config -e KSU_MANUAL_SU
@@ -78,9 +67,8 @@ jobs:
           ./scripts/config --file out/.config -e EXT4_FS
           ./scripts/config --file out/.config -d DCC_TTY
 
-          # 4. 更新配置并编译
           make O=out ARCH=arm64 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip olddefconfig
-          make O=out ARCH=arm64 -j$(nproc) CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip Image.gz-dtb
+          make O=out ARCH=arm64 -j$(nproc) CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip WERROR=0 Image.gz-dtb
 
           ls -lh out/arch/arm64/boot/
 
