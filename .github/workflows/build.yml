@@ -41,7 +41,7 @@ jobs:
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
-          # 自动修复所有指向 oppo_charger.h 的坏相对路径
+          # 自动修复 oppo_charger.h 的坏路径
           OPPO_H=$(find . -name oppo_charger.h | head -1)
           echo "找到 oppo_charger.h: $OPPO_H"
           if [ -n "$OPPO_H" ]; then
@@ -51,6 +51,10 @@ jobs:
               fi
             done
           fi
+
+          # === 关键修复：创建占位头文件，解决高通头文件缺失问题 ===
+          mkdir -p include/soc/qcom
+          touch include/soc/qcom/smhem.h
 
       - name: Build kernel
         working-directory: kernel
@@ -68,9 +72,8 @@ jobs:
 
           ./scripts/config --file out/.config -d WERROR
           ./scripts/config --file out/.config -d DCC_TTY
-          ./scripts/config --file out/.config -d OPPO_FP_COMMON
-          ./scripts/config --file out/.config -d FINGERPRINT
-          ./scripts/config --file out/.config -d OPPO_FINGERPRINT
+
+          # === 恢复指纹相关配置（不再禁用 OPPO_FP_COMMON 等） ===
 
           ./scripts/config --file out/.config -e KSU
           ./scripts/config --file out/.config -e KSU_MANUAL_SU
