@@ -32,7 +32,7 @@ jobs:
           tar -xzf tc/clang.tar.gz -C tc
           rm tc/clang.tar.gz
 
-      - name: Integrate SukiSU-Nova
+      - name: Integrate SukiSU-Nova and fix paths
         working-directory: kernel
         run: |
           curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
@@ -41,9 +41,16 @@ jobs:
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
-          # 修复相对路径引用错误
-          ln -sf drivers/power/oppo/oppo_charger.h drivers/power/oppo/adapter_ic/oppo_charger.h
-          ln -sf drivers/power/oppo/oppo_charger.h drivers/misc/mediatek/lpm/modules/debug/mt6853/oppo_charger.h
+          # 自动修复所有指向 oppo_charger.h 的坏相对路径
+          OPPO_H=$(find . -name oppo_charger.h | head -1)
+          echo "找到 oppo_charger.h: $OPPO_H"
+          if [ -n "$OPPO_H" ]; then
+            find drivers -name '*.c' -o -name '*.h' | while read f; do
+              if grep -q '#include.*oppo_charger\.h' "$f" 2>/dev/null; then
+                sed -i "s|#include.*oppo_charger\.h.*|#include \"$PWD/${OPPO_H#./}\"|" "$f"
+              fi
+            done
+          fi
 
       - name: Build kernel
         working-directory: kernel
