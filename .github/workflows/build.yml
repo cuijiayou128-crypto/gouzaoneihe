@@ -72,7 +72,7 @@ jobs:
             done
           fi
 
-          # 修复 usb-tcpc.c：恢复真实的 tcpm.h 相对路径
+          # 修复 usb-tcpc.c 的 tcpm.h 路径
           USB_TCPC=$(find drivers/extcon/mediatek -name 'usb-tcpc.c' | head -n 1 || true)
           echo "找到 usb-tcpc.c: $USB_TCPC"
           if [ -n "$USB_TCPC" ]; then
@@ -85,15 +85,26 @@ jobs:
             grep -n 'tcpm\.h' "$USB_TCPC" || true
           fi
 
-          # 指纹驱动占位头，保留指纹
+          # 关键修复：在 oppo_fp_common.c 同级目录下精准创建 smhem.h
+          FP_DIR=$(dirname "$(find drivers/input/oppo_fp_drivers -name 'oppo_fp_common.c' | head -n 1)")
+          echo "指纹驱动目录: $FP_DIR"
+          if [ -n "$FP_DIR" ] && [ -d "$FP_DIR" ]; then
+            mkdir -p "$FP_DIR/soc/qcom"
+            cat > "$FP_DIR/soc/qcom/smhem.h" << 'EOF'
+          #ifndef _SMHEM_H_
+          #define _SMHEM_H_
+          #endif
+          EOF
+            echo "已创建 $FP_DIR/soc/qcom/smhem.h"
+          fi
+
+          # 同时在内核 include 目录也放一份，作为后备
           mkdir -p include/soc/qcom
           cat > include/soc/qcom/smhem.h << 'EOF'
           #ifndef _SMHEM_H_
           #define _SMHEM_H_
           #endif
           EOF
-          mkdir -p drivers/input/oppo_fp_drivers/oppo_fp_common/soc/qcom
-          cp include/soc/qcom/smhem.h drivers/input/oppo_fp_drivers/oppo_fp_common/soc/qcom/smhem.h
 
       - name: Build kernel
         working-directory: kernel
@@ -106,7 +117,8 @@ jobs:
           export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
           export CC="ccache clang"
           export HOSTCC="ccache gcc"
-          export KCFLAGS="-I$PWD/drivers/misc/mediatek/typec/tcpc"
+          # 将指纹驱动目录加入头文件搜索路径，确保 #include <soc/qcom/smhem.h> 能被找到
+          export KCFLAGS="-I$PWD/drivers/misc/mediatek/typec/tcpc -I$PWD/drivers/input/oppo_fp_drivers/oppo_fp_common"
 
           mkdir -p out
           make O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=aarch64-linux-gnu-ar \
