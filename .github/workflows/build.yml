@@ -62,7 +62,7 @@ jobs:
           ln -sfn . kernel-4.14
 
           # 自动修复 oppo_charger.h
-          OPPO_H=$(find . -name oppo_charger.h | head -1)
+          OPPO_H=$(find . -name oppo_charger.h | head -n 1)
           echo "找到 oppo_charger.h: $OPPO_H"
           if [ -n "$OPPO_H" ]; then
             find drivers -type f \( -name '*.c' -o -name '*.h' \) | while read f; do
@@ -72,30 +72,48 @@ jobs:
             done
           fi
 
-          # 自动修复 tcpm.h 路径，并强制 include
-          TCPM_H=$(find . -name tcpm.h | head -1)
-          echo "找到 tcpm.h: $TCPM_H"
-          if [ -n "$TCPM_H" ]; then
-            TCPM_DIR=$(dirname "$TCPM_H")
-            echo "TCPM 目录: $TCPM_DIR"
-            # 1. 修复其他文件中的 tcpm.h 路径
-            find drivers -type f \( -name '*.c' -o -name '*.h' \) | while read f; do
-              if grep -q 'tcpm\.h' "$f" 2>/dev/null; then
-                sed -i "s|#include.*tcpm\.h.*|#include \"$PWD/${TCPM_H#./}\"|" "$f"
-              fi
-            done
-            # 2. 专门修复 usb-tcpc.c：替换其 include 块，确保 tcpm.h 被正确包含
-            USB_TCPC=$(find . -name usb-tcpc.c | head -1)
-            echo "找到 usb-tcpc.c: $USB_TCPC"
-            if [ -n "$USB_TCPC" ]; then
-              # 在文件开头插入，并确保路径正确（使用绝对路径）
-              sed -i "1i #include \"$PWD/${TCPM_H#./}\"" "$USB_TCPC"
-              # 同时尝试标准路径，增加兼容性
-              sed -i "1i #include <linux/usb/tcpm.h>" "$USB_TCPC"
-            fi
+          # 搜索真实 tcp_notify 定义
+          echo "=== 搜索 struct tcp_notify ==="
+          grep -rn "struct tcp_notify" drivers include 2>/dev/null | head -n 10 || true
+
+          TCPM_DEF=$(grep -rl "struct tcp_notify" drivers include 2>/dev/null | head -n 1 || true)
+          echo "tcp_notify 定义文件: $TCPM_DEF"
+
+          if [ -n "$TCPM_DEF" ]; then
+            mkdir -p include/linux/usb
+            cp "$TCPM_DEF" include/linux/usb/tcpm.h
+          else
+            mkdir -p include/linux/usb
+            cat > include/linux/usb/tcpm.h << 'EOF'
+          #ifndef _LINUX_USB_TCPM_COMPAT_H
+          #define _LINUX_USB_TCPM_COMPAT_H
+          #define TCP_NOTIFY_SOURCE_VBUS 1
+          #define TCP_NOTIFY_TYPEC_STATE 2
+          #define TYPEC_UNATTACHED 0
+          #define TYPEC_ATTACHED_SRC 1
+          #define TYPEC_ATTACHED_SNK 2
+          #define TYPEC_ATTACHED_CUSTOM_SRC 3
+          struct tcp_notify {
+              int type;
+              union {
+                  struct { int mv; } vbus_state;
+                  struct { int old_state; int new_state; } typec_state;
+              };
+          };
+          #endif
+          EOF
           fi
 
-          # 为指纹驱动补上缺失的高通头文件 soc/qcom/smhem.h
+          # 统一清理 usb-tcpc.c 里错误的 tcpm include，再只保留标准路径
+          USB_TCPC=$(find . -name usb-tcpc.c | head -n 1 || true)
+          echo "找到 usb-tcpc.c: $USB_TCPC"
+          if [ -n "$USB_TCPC" ]; then
+            sed -i '/#include.*tcpm\.h/d' "$USB_TCPC"
+            sed -i '1i #include <linux/usb/tcpm.h>' "$USB_TCPC"
+            head -n 5 "$USB_TCPC"
+          fi
+
+          # 指纹驱动缺失的高通占位头
           mkdir -p include/soc/qcom
           cat > include/soc/qcom/smhem.h << 'EOF'
           #ifndef _SMHEM_H_
