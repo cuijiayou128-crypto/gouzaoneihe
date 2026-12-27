@@ -6,6 +6,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    env:
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 2G
     steps:
       - name: Install build dependencies
         run: |
@@ -32,6 +35,22 @@ jobs:
           tar -xzf tc/clang.tar.gz -C tc
           rm tc/clang.tar.gz
 
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ccache
+          key: kernel-ccache-${{ github.run_id }}
+          restore-keys: |
+            kernel-ccache-
+
+      - name: Restore kernel out cache
+        uses: actions/cache@v4
+        with:
+          path: kernel/out
+          key: kernel-out-${{ github.run_id }}
+          restore-keys: |
+            kernel-out-
+
       - name: Integrate SukiSU-Nova and fix paths
         working-directory: kernel
         run: |
@@ -41,7 +60,6 @@ jobs:
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
-          # 自动修复 oppo_charger.h 的坏路径
           OPPO_H=$(find . -name oppo_charger.h | head -1)
           echo "找到 oppo_charger.h: $OPPO_H"
           if [ -n "$OPPO_H" ]; then
@@ -52,7 +70,7 @@ jobs:
             done
           fi
 
-          # === 关键修复：创建占位头文件，解决高通头文件缺失问题 ===
+          # 指纹驱动需要的高通占位头文件
           mkdir -p include/soc/qcom
           touch include/soc/qcom/smhem.h
 
@@ -65,15 +83,14 @@ jobs:
           export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          export CC="ccache clang"
+          export HOSTCC="ccache gcc"
 
-          make O=out ARCH=arm64 clean
           mkdir -p out
-          make O=out ARCH=arm64 CC=clang LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip rmx2201_defconfig
+          make O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip rmx2201_defconfig
 
           ./scripts/config --file out/.config -d WERROR
           ./scripts/config --file out/.config -d DCC_TTY
-
-          # === 恢复指纹相关配置（不再禁用 OPPO_FP_COMMON 等） ===
 
           ./scripts/config --file out/.config -e KSU
           ./scripts/config --file out/.config -e KSU_MANUAL_SU
@@ -85,14 +102,15 @@ jobs:
           ./scripts/config --file out/.config -e EXT4_FS
           ./scripts/config --file out/.config -e SECTION_MISMATCH_WARN_ONLY
 
-          make O=out ARCH=arm64 CC=clang LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip olddefconfig
-          make O=out ARCH=arm64 -j$(nproc) CC=clang LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip WERROR=0 Image.gz-dtb
+          make O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip olddefconfig
+          make O=out ARCH=arm64 -j$(nproc) CC="ccache clang" LD=ld.lld AR=aarch64-linux-gnu-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip WERROR=0 Image.gz-dtb
 
           ls -lh out/arch/arm64/boot/
+          ccache -s
 
       - name: Package AnyKernel3
         run: |
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          git clone --depth=1 https://github.com/osm0siss/AnyKernel3.git ak3 || git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
           cp kernel/out/arch/arm64/boot/Image.gz-dtb ak3/
 
           cat > ak3/anykernel.sh << 'EOF'
