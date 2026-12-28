@@ -61,7 +61,7 @@ jobs:
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
           ln -sfn . kernel-4.14
 
-          # 1. 自动修复 oppo_charger.h
+          # 修复 oppo_charger.h
           OPPO_H=$(find . -name oppo_charger.h | head -n 1 || true)
           if [ -n "$OPPO_H" ]; then
             find drivers -type f \( -name '*.c' -o -name '*.h' \) | while read f; do
@@ -71,7 +71,7 @@ jobs:
             done
           fi
 
-          # 2. 修复 usb-tcpc.c 的 tcpm.h
+          # 修复 usb-tcpc.c 的 tcpm.h
           USB_TCPC=$(find drivers/extcon/mediatek -name 'usb-tcpc.c' | head -n 1 || true)
           if [ -n "$USB_TCPC" ]; then
             sed -i '/#include <linux\/usb\/tcpm\.h>/d' "$USB_TCPC"
@@ -81,14 +81,13 @@ jobs:
             fi
           fi
 
-          # 3. 关键：直接注释 MTK 指纹驱动里高通专属的 smhem.h include
-          FP_C=$(find drivers/input/oppo_fp_drivers -name 'oppo_fp_common.c' | head -n 1 || true)
-          echo "oppo_fp_common.c = $FP_C"
-          if [ -n "$FP_C" ]; then
-            sed -i 's|#include <soc/qcom/smhem.h>|/* smhem.h removed for MTK */|' "$FP_C"
-          fi
+          # 关键：全局替换所有 smhem.h 引用，不管文件在哪、前面有没有空格
+          grep -rl 'soc/qcom/smhem\.h' drivers 2>/dev/null | while read f; do
+            echo "修复 smhem.h 引用: $f"
+            sed -i 's|#include.*soc/qcom/smhem\.h.*|/* smhem.h removed for MTK */|' "$f"
+          done
 
-          # 4. 仍放一个空占位头，防止其他文件引用
+          # 同时放空占位头文件到内核 include 路径
           mkdir -p include/soc/qcom
           cat > include/soc/qcom/smhem.h << 'EOF'
           #ifndef _SMHEM_H_
