@@ -52,20 +52,12 @@ jobs:
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
 
-          # 全局修正 kernel-4.14 等硬编码路径
-          grep -rlE 'kernel-4\.14/|kernel-4\.9/|msm-4\.19/' drivers include 2>/dev/null | while read f; do
-            sed -i \
-              -e 's|\.\./\.\./\.\./\.\./\.\./kernel-4\.14/||g' \
-              -e 's|\.\./\.\./\.\./\.\./kernel-4\.14/||g' \
-              -e 's|\.\./\.\./\.\./kernel-4\.14/||g' \
-              -e 's|\.\./\.\./kernel-4\.14/||g' \
-              -e 's|\.\./\.\./\.\./\.\./\.\./kernel-4\.9/||g' \
-              -e 's|\.\./\.\./\.\./\.\./kernel-4\.9/||g' \
-              -e 's|\.\./\.\./\.\./\.\./\.\./kernel/msm-4\.19/||g' \
-              -e 's|\.\./\.\./\.\./\.\./kernel/msm-4\.19/||g' "$f"
-          done
+          # 只创建软链接，不用 sed 去改 Makefile 里的路径，避免破坏语法
+          ln -sfn . kernel-4.14
+          ln -sfn . kernel-4.9
+          ln -sfn . msm-4.19
 
-          # 修复 usb-tcpc.c
+          # 修复 usb-tcpc.c 的 tcpm.h
           USB_TCPC=$(find drivers/extcon/mediatek -name 'usb-tcpc.c' | head -n 1 || true)
           if [ -n "$USB_TCPC" ]; then
             sed -i '/#include <linux\/usb\/tcpm\.h>/d' "$USB_TCPC"
@@ -105,12 +97,11 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-          export KCFLAGS="-Wno-error -Wno-error=array-bounds -Wno-error=strict-prototypes -Wno-error=maybe-uninitialized -Wno-error=unused-variable -Wno-error=misleading-indentation -I$PWD -I$PWD/include -I$PWD/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/drivers/misc/mediatek/include -I$PWD/drivers/misc/mediatek/include/mt-plat -I$PWD/drivers/misc/mediatek/include/mt-plat/mt6853/include -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_export_inc"
 
+          # 关键：先彻底清理旧的 out 和 .cmd 缓存，避免损坏的语法文件干扰
           rm -rf out
           mkdir -p out
 
-          # 生成 .config
           make O=out ARCH=arm64 \
             TARGET_PRODUCT=full_oppo6853 \
             OPPO_TARGET_DEVICE=oppo6853_20625 \
@@ -119,7 +110,6 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             rmx2201_defconfig
 
-          # 强制设置所有必需配置项
           ./scripts/config --file out/.config -d WERROR
           ./scripts/config --file out/.config -d DCC_TTY
           ./scripts/config --file out/.config -e KSU
@@ -131,8 +121,8 @@ jobs:
           ./scripts/config --file out/.config -e KPROBE_EVENTS
           ./scripts/config --file out/.config -e EXT4_FS
           ./scripts/config --file out/.config -e SECTION_MISMATCH_WARN_ONLY
+          ./scripts/config --file out/.config -d CC_STACKPROTECTOR_STRONG
 
-          # 更新配置并验证 KSU 是否还在
           make O=out ARCH=arm64 \
             TARGET_PRODUCT=full_oppo6853 \
             OPPO_TARGET_DEVICE=oppo6853_20625 \
@@ -141,9 +131,8 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             olddefconfig
 
-          # 如果 KSU 被关掉了，再强制打开一次
+          # 如果 KSU 被 olddefconfig 关掉，强制补回
           if ! grep -q '^CONFIG_KSU=y' out/.config; then
-            echo "WARN: CONFIG_KSU was disabled, re-enabling"
             ./scripts/config --file out/.config -e KSU
             ./scripts/config --file out/.config -e KSU_MANUAL_SU
             ./scripts/config --file out/.config -e KPROBES
@@ -157,13 +146,6 @@ jobs:
               OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
               olddefconfig
           fi
-
-          # 最终检查配置
-          echo "=== 配置检查 ==="
-          grep -E 'CONFIG_KSU|CONFIG_OPPO_FINGERPRINT|CONFIG_OPPO_CHARGER' out/.config | head -n 30
-
-          # 清理可能导致编译器检查失败的选项
-          ./scripts/config --file out/.config -d CC_STACKPROTECTOR_STRONG
 
           make O=out ARCH=arm64 -j$(nproc) \
             TARGET_PRODUCT=full_oppo6853 \
