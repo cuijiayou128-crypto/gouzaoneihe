@@ -51,32 +51,34 @@ jobs:
 
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
-          ln -sfn . kernel-4.14
-          ln -sfn . kernel-4.9
-          ln -sfn . msm-4.19
 
-          # 修复 usb-tcpc.c 的 tcpm.h 相对路径
+          # 全局修正 kernel-4.14 等硬编码路径
+          grep -rlE 'kernel-4\.14/|kernel-4\.9/|msm-4\.19/' drivers include 2>/dev/null | while read f; do
+            sed -i \
+              -e 's|\.\./\.\./\.\./\.\./\.\./kernel-4\.14/||g' \
+              -e 's|\.\./\.\./\.\./\.\./kernel-4\.14/||g' \
+              -e 's|\.\./\.\./\.\./kernel-4\.14/||g' \
+              -e 's|\.\./\.\./kernel-4\.14/||g' \
+              -e 's|\.\./\.\./\.\./\.\./\.\./kernel-4\.9/||g' \
+              -e 's|\.\./\.\./\.\./\.\./kernel-4\.9/||g' \
+              -e 's|\.\./\.\./\.\./\.\./\.\./kernel/msm-4\.19/||g' \
+              -e 's|\.\./\.\./\.\./\.\./kernel/msm-4\.19/||g' "$f"
+          done
+
+          # 修复 usb-tcpc.c
           USB_TCPC=$(find drivers/extcon/mediatek -name 'usb-tcpc.c' | head -n 1 || true)
           if [ -n "$USB_TCPC" ]; then
             sed -i '/#include <linux\/usb\/tcpm\.h>/d' "$USB_TCPC"
             sed -i 's|#include "inc/tcpm\.h"|#include "../../misc/mediatek/typec/tcpc/inc/tcpm.h"|' "$USB_TCPC"
           fi
 
-          # 兜底：直接修改 oppo_fp_common.c，不再依赖 Makefile 变量
+          # 修复指纹 smem/smhem
           FP_C=$(find drivers/input/oppo_fp_drivers -name 'oppo_fp_common.c' | head -n 1 || true)
-          echo "oppo_fp_common.c = $FP_C"
           if [ -n "$FP_C" ]; then
-            # 强制把平台宏写死为 6853
-            sed -i 's|#if CONFIG_OPPO_FINGERPRINT_PLATFORM == 6763|#if 1 /* forced MTK 6853 */ \&\& CONFIG_OPPO_FINGERPRINT_PLATFORM == 6763|' "$FP_C"
-            # 同时把高通 #else 里的 smem.h 注释掉，确保不会再引用
-            sed -i 's|#include <soc/qcom/smem.h>|/* smem.h removed for MTK */|' "$FP_C"
-            # 兜底把 smhem.h 也注释掉（之前文件名可能是 smhem.h）
-            sed -i 's|#include <soc/qcom/smhem.h>|/* smhem.h removed for MTK */|' "$FP_C"
-            echo "=== 修改后检查 ==="
-            grep -n 'smem\|smhem\|FINGERPRINT_PLATFORM' "$FP_C" | head -n 20
+            sed -i 's|#include <soc/qcom/smem.h>|/* smem.h removed for MTK */|g' "$FP_C"
+            sed -i 's|#include <soc/qcom/smhem.h>|/* smhem.h removed for MTK */|g' "$FP_C"
           fi
 
-          # 空占位头文件，防止其他文件引用
           mkdir -p include/soc/qcom
           cat > include/soc/qcom/smem.h << 'EOF'
           #ifndef _SMEM_H_
@@ -103,12 +105,12 @@ jobs:
           export OBJCOPY=llvm-objcopy
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
-
-          export KCFLAGS="-Wno-error -Wno-error=array-bounds -Wno-error=strict-prototypes -Wno-error=maybe-uninitialized -Wno-error=unused-variable -Wno-error=misleading-indentation -I$PWD/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_export_inc -I$PWD/include"
+          export KCFLAGS="-Wno-error -Wno-error=array-bounds -Wno-error=strict-prototypes -Wno-error=maybe-uninitialized -Wno-error=unused-variable -Wno-error=misleading-indentation -I$PWD -I$PWD/include -I$PWD/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/drivers/misc/mediatek/include -I$PWD/drivers/misc/mediatek/include/mt-plat -I$PWD/drivers/misc/mediatek/include/mt-plat/mt6853/include -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_export_inc"
 
           rm -rf out
           mkdir -p out
 
+          # 生成 .config
           make O=out ARCH=arm64 \
             TARGET_PRODUCT=full_oppo6853 \
             OPPO_TARGET_DEVICE=oppo6853_20625 \
@@ -117,6 +119,7 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             rmx2201_defconfig
 
+          # 强制设置所有必需配置项
           ./scripts/config --file out/.config -d WERROR
           ./scripts/config --file out/.config -d DCC_TTY
           ./scripts/config --file out/.config -e KSU
@@ -129,6 +132,7 @@ jobs:
           ./scripts/config --file out/.config -e EXT4_FS
           ./scripts/config --file out/.config -e SECTION_MISMATCH_WARN_ONLY
 
+          # 更新配置并验证 KSU 是否还在
           make O=out ARCH=arm64 \
             TARGET_PRODUCT=full_oppo6853 \
             OPPO_TARGET_DEVICE=oppo6853_20625 \
@@ -137,10 +141,14 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             olddefconfig
 
+          # 如果 KSU 被关掉了，再强制打开一次
           if ! grep -q '^CONFIG_KSU=y' out/.config; then
             echo "WARN: CONFIG_KSU was disabled, re-enabling"
             ./scripts/config --file out/.config -e KSU
             ./scripts/config --file out/.config -e KSU_MANUAL_SU
+            ./scripts/config --file out/.config -e KPROBES
+            ./scripts/config --file out/.config -e KPROBE_EVENTS
+            ./scripts/config --file out/.config -e EXT4_FS
             make O=out ARCH=arm64 \
               TARGET_PRODUCT=full_oppo6853 \
               OPPO_TARGET_DEVICE=oppo6853_20625 \
@@ -149,7 +157,13 @@ jobs:
               OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
               olddefconfig
           fi
+
+          # 最终检查配置
+          echo "=== 配置检查 ==="
           grep -E 'CONFIG_KSU|CONFIG_OPPO_FINGERPRINT|CONFIG_OPPO_CHARGER' out/.config | head -n 30
+
+          # 清理可能导致编译器检查失败的选项
+          ./scripts/config --file out/.config -d CC_STACKPROTECTOR_STRONG
 
           make O=out ARCH=arm64 -j$(nproc) \
             TARGET_PRODUCT=full_oppo6853 \
