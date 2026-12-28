@@ -49,25 +49,34 @@ jobs:
           curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" \
             | bash -s builtin-new 1
 
-          # 修复 dtc yylloc
           sed -i 's/YYLTYPE yylloc;/extern YYLTYPE yylloc;/' scripts/dtc/dtc-lexer.lex.c_shipped
-
-          # 移除冲突的 dcc_tty
           sed -i '/dcc_tty\.o/d' drivers/tty/serial/Makefile
-
-          # 兼容硬编码 kernel-4.14 / kernel-4.9 / msm-4.19 路径
           ln -sfn . kernel-4.14
           ln -sfn . kernel-4.9
           ln -sfn . msm-4.19
 
-          # 修复 usb-tcpc.c 的 tcpm.h
+          # 修复 usb-tcpc.c 的 tcpm.h 相对路径
           USB_TCPC=$(find drivers/extcon/mediatek -name 'usb-tcpc.c' | head -n 1 || true)
           if [ -n "$USB_TCPC" ]; then
             sed -i '/#include <linux\/usb\/tcpm\.h>/d' "$USB_TCPC"
             sed -i 's|#include "inc/tcpm\.h"|#include "../../misc/mediatek/typec/tcpc/inc/tcpm.h"|' "$USB_TCPC"
           fi
 
-          # 兜底：高通 smem/smhem 占位头文件
+          # 兜底：直接修改 oppo_fp_common.c，不再依赖 Makefile 变量
+          FP_C=$(find drivers/input/oppo_fp_drivers -name 'oppo_fp_common.c' | head -n 1 || true)
+          echo "oppo_fp_common.c = $FP_C"
+          if [ -n "$FP_C" ]; then
+            # 强制把平台宏写死为 6853
+            sed -i 's|#if CONFIG_OPPO_FINGERPRINT_PLATFORM == 6763|#if 1 /* forced MTK 6853 */ \&\& CONFIG_OPPO_FINGERPRINT_PLATFORM == 6763|' "$FP_C"
+            # 同时把高通 #else 里的 smem.h 注释掉，确保不会再引用
+            sed -i 's|#include <soc/qcom/smem.h>|/* smem.h removed for MTK */|' "$FP_C"
+            # 兜底把 smhem.h 也注释掉（之前文件名可能是 smhem.h）
+            sed -i 's|#include <soc/qcom/smhem.h>|/* smhem.h removed for MTK */|' "$FP_C"
+            echo "=== 修改后检查 ==="
+            grep -n 'smem\|smhem\|FINGERPRINT_PLATFORM' "$FP_C" | head -n 20
+          fi
+
+          # 空占位头文件，防止其他文件引用
           mkdir -p include/soc/qcom
           cat > include/soc/qcom/smem.h << 'EOF'
           #ifndef _SMEM_H_
@@ -95,10 +104,8 @@ jobs:
           export OBJDUMP=llvm-objdump
           export STRIP=llvm-strip
 
-          # 兜底头文件路径 + 关闭各子目录可能残留的 -Werror
           export KCFLAGS="-Wno-error -Wno-error=array-bounds -Wno-error=strict-prototypes -Wno-error=maybe-uninitialized -Wno-error=unused-variable -Wno-error=misleading-indentation -I$PWD/drivers/misc/mediatek/typec/tcpc/inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_inc -I$PWD/drivers/misc/mediatek/masp/asfv2/asf_export_inc -I$PWD/include"
 
-          # 每次清空 out，避免残留损坏 .cmd / mkdir out 权限错误；ccache 仍会加速
           rm -rf out
           mkdir -p out
 
@@ -130,9 +137,8 @@ jobs:
             OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip \
             olddefconfig
 
-          # 防 olddefconfig 把 KSU 关掉
           if ! grep -q '^CONFIG_KSU=y' out/.config; then
-            echo "WARN: CONFIG_KSU was disabled by olddefconfig, re-enabling"
+            echo "WARN: CONFIG_KSU was disabled, re-enabling"
             ./scripts/config --file out/.config -e KSU
             ./scripts/config --file out/.config -e KSU_MANUAL_SU
             make O=out ARCH=arm64 \
